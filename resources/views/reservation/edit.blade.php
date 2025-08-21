@@ -62,6 +62,29 @@
                                     <span class="text-red-500">{{ $message }}</span>
                                 @enderror
                             </div>
+                            {{-- Date de naissance --}}
+                            <div class="sm:col-span-3">
+                                <label for="date_of_birth" class="block text-sm font-medium leading-6 text-gray-900">Date de naissance</label>
+                                <div class="mt-2">
+                                    <input type="date" name="date_of_birth" id="date_of_birth" value="{{ $client->date_of_birth }}"
+                                        class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-pr-400 sm:text-sm sm:leading-6">
+                                </div>
+                                @error('date_of_birth')
+                                    <span class="text-red-500">{{ $message }}</span>
+                                @enderror
+                            </div>
+
+                            {{-- Lieu de naissance --}}
+                            <div class="sm:col-span-3">
+                                <label for="place_of_birth" class="block text-sm font-medium leading-6 text-gray-900">Lieu de naissance</label>
+                                <div class="mt-2">
+                                    <input type="text" name="place_of_birth" id="place_of_birth"  value="{{ $client->place_of_birth }}"
+                                        class="block w-full rounded-md border-0 py-1.5 text-gray-900 shadow-sm ring-1 ring-inset ring-gray-300 placeholder:text-gray-400 focus:ring-2 focus:ring-inset focus:ring-pr-400 sm:text-sm sm:leading-6">
+                                </div>
+                                @error('place_of_birth')
+                                    <span class="text-red-500">{{ $message }}</span>
+                                @enderror
+                            </div>
 
                             {{-- Champ pour Nationalité --}}
                             <div class="sm:col-span-full">
@@ -168,7 +191,7 @@
 
             <div class="md:w-1/3 flex flex-col justify-start items-center">
                 <div class="relative mx-3 mt-3 flex h-[200px] w-3/4   overflow-hidden rounded-xl shadow-lg">
-                    <img loading="lazy" class="h-full w-full object-cover" src="{{ $car->image }}" alt="product image" />
+                    <img loading="lazy" class="h-full w-full object-cover" src="{{ asset('storage/' . $car->image) }}" alt="product image" />
                     <span
                         class="absolute w-36 h-8 py-1 top-0 left-0 m-2 rounded-full bg-pr-400 px-2 text-center text-sm font-medium text-white">{{ $car->reduce }}
                         % de réduction</span>
