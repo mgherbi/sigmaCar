@@ -93,199 +93,223 @@ class ReservationController extends Controller
  */
 public function store(Request $request, $car_id)
 {
-    try {
-        // Vérifie que la voiture existe
-        $car = Car::findOrFail($car_id);
+    return \DB::transaction(function () use ($request, $car_id) {
 
-        // Valide les données
+        // 1) Vérifier la voiture
+        $car = \App\Models\Car::findOrFail($car_id);
+
+        // 2) Valider l'input
         $validated = $request->validate([
-            // Conducteur principal
-            'first_name' => 'required|string|max:255',
-            'last_name' => 'required|string|max:255',
-            'date_of_birth' => 'required|date',
-            'place_of_birth' => 'required|string|max:255',
-            'nationality' => 'required|string|max:255',
-            'identity_number' => 'required|string|max:255',
-            'identity_date' => 'required|date',
+            // Conducteur principal (obligatoire)
+            'first_name'            => 'required|string|max:255',
+            'last_name'             => 'required|string|max:255',
+            'date_of_birth'         => 'required|date',
+            'place_of_birth'        => 'required|string|max:255',
+            'nationality'           => 'required|string|max:255',
+            'identity_number'       => 'required|string|max:255',
+            'identity_date'         => 'required|date',
             'driver_license_number' => 'required|string|max:255',
-            'license_date' => 'required|date',
-            'address' => 'required|string|max:255',
-            'mobile_number' => 'required|string|max:255',
-            'gallery' => 'required|array|min:3',
-            'gallery.*' => 'image|mimes:jpeg,png,jpg,gif,svg|max:10240',
+            'license_date'          => 'required|date',
+            'address'               => 'required|string|max:255',
+            'mobile_number'         => 'required|string|max:255',
+            'gallery'               => 'nullable|array|min:0',
+            'gallery.*'             => 'image|mimes:jpeg,png,jpg,gif,svg|max:10240',
 
-            // Dates de réservation
-            'start_date' => 'required|date|after_or_equal:today',
-            'end_date' => 'required|date|after_or_equal:start_date',
-            'delivery_time' => 'required|date_format:H:i',
-            'return_time' => 'required|date_format:H:i',
+            // Réservation (obligatoire)
+            'start_date'   => 'required|date|after_or_equal:today',
+            'end_date'     => 'required|date|after_or_equal:start_date',
+            'delivery_time'=> 'required|date_format:H:i',
+            'return_time'  => 'required|date_format:H:i',
+            'garantie'     => 'required|numeric|min:0',
 
-            // Conducteur secondaire (optionnels)
-            'first_name_conducteur' => 'nullable|string|max:255',
-            'last_name_conducteur' => 'nullable|string|max:255',
-            'date_of_birth_conducteur' => 'nullable|date',
-            'place_of_birth_conducteur' => 'nullable|string|max:255',
-            'nationality_conducteur' => 'nullable|string|max:255',
-            'identity_number_conducteur' => 'nullable|string|max:255',
-            'identity_date_conducteur' => 'nullable|date',
-            'driver_license_number_conducteur' => 'nullable|string|max:255',
-            'license_date_conducteur' => 'nullable|date',
-            'address_conducteur' => 'nullable|string|max:255',
-            'mobile_number_conducteur' => 'nullable|string|max:255',
-            'gallery_conducteur' => 'nullable|array',
-            'gallery_conducteur.*' => 'nullable|image|mimes:jpeg,png,jpg,gif,svg|max:5120',
-
-            // Champs optionnels
-            'numero_vol' => 'nullable|string|max:255',
+            // Options (facultatif)
+            'numero_vol'     => 'nullable|string|max:255',
             'avec_chauffeur' => 'nullable|boolean',
-            'siege_bebe' => 'nullable|boolean',
+            'siege_bebe'     => 'nullable|boolean',
+            'code'           => 'nullable|string|max:255',
 
-            'garantie' => 'required|numeric|min:0',
-            'code' => 'nullable|string|max:255',
-
+            // Conducteur secondaire (facultatif)
+            'first_name_conducteur'            => 'nullable|string|max:255',
+            'last_name_conducteur'             => 'nullable|string|max:255',
+            'date_of_birth_conducteur'         => 'nullable|date',
+            'place_of_birth_conducteur'        => 'nullable|string|max:255',
+            'nationality_conducteur'           => 'nullable|string|max:255',
+            'identity_number_conducteur'       => 'nullable|string|max:255',
+            'identity_date_conducteur'         => 'nullable|date',
+            'driver_license_number_conducteur' => 'nullable|string|max:255',
+            'license_date_conducteur'          => 'nullable|date',
+            'address_conducteur'               => 'nullable|string|max:255',
+            'mobile_number_conducteur'         => 'nullable|string|max:255',
+            'gallery_conducteur'               => 'nullable|array',
+            'gallery_conducteur.*'             => 'nullable|image|mimes:jpeg,png,jpg,gif,svg|max:5120',
         ]);
-        
 
-        // Vérifie les conflits de réservation
-        $existingReservation = Reservation::where('car_id', $car->id)
-            ->where(function ($query) use ($request) {
-                $query->whereBetween('start_date', [$request->start_date, $request->end_date])
-                      ->orWhereBetween('end_date', [$request->start_date, $request->end_date])
-                      ->orWhere(function ($q) use ($request) {
-                          $q->where('start_date', '<=', $request->end_date)
-                            ->where('end_date', '>=', $request->start_date);
-                      });
-            })->exists();
+        // 3) Normaliser dates
+        $startDate     = \Carbon\Carbon::parse($request->start_date);
+        $endDate       = \Carbon\Carbon::parse($request->end_date);
+        $deliveryTime  = $request->delivery_time;
+        $returnTime    = $request->return_time;
 
-        if ($existingReservation) {
-            return back()->with('error', 'La voiture n\'est pas disponible pour les dates sélectionnées.');
+        // Combiner date + heure pour test de chevauchement précis
+        $startDT = \Carbon\Carbon::parse($startDate->format('Y-m-d') . ' ' . $deliveryTime);
+        $endDT   = \Carbon\Carbon::parse($endDate->format('Y-m-d') . ' ' . $returnTime);
+
+        // 4) Empêcher les chevauchements (même voiture)
+        $overlapExists = \App\Models\Reservation::where('car_id', $car->id)
+            ->where('status', '!=', 'cancelled')
+            ->whereRaw('(TIMESTAMP(start_date, delivery_time) < ?) AND (TIMESTAMP(end_date, return_time) > ?)', [
+                $endDT, $startDT
+            ])
+            ->exists();
+
+        if ($overlapExists) {
+            return back()
+                ->withErrors(['dates' => 'Cette voiture est déjà réservée dans l’intervalle choisi.'])
+                ->withInput();
         }
 
-        // Calcul des jours et prix
-        $startDate = Carbon::parse(str_replace('/', '-', $request->start_date));
-        $endDate = Carbon::parse(str_replace('/', '-', $request->end_date));
-        $days = max($startDate->diffInDays($endDate), 1); // min 1 jour
-        $totalPrice = $days * $car->price_per_day;
-
-        if ($request->boolean('avec_chauffeur')) {
-            $totalPrice *= 1.15;
+        // 5) Calcul prix
+        $days = max(1, $startDate->diffInDays($endDate) ?: 1);
+        $daily = (float) $car->price_per_day;
+        if (isset($car->reduce)) {
+            $daily = $daily * (1 - ($car->reduce / 100));
         }
+        $totalPrice = round($days * $daily, 2);
 
-        // Création de la réservation
-        $reservation = new Reservation([
-            'car_id' => $car->id,
-            'first_name' => $request->first_name,
-            'last_name' => $request->last_name,
-            'date_of_birth' => Carbon::parse(str_replace('/', '-', $request->date_of_birth))->format('Y-m-d'),
-            'place_of_birth' => $request->place_of_birth,
-            'nationality' => $request->nationality,
-            'identity_number' => $request->identity_number,
-            'identity_date' => Carbon::parse(str_replace('/', '-', $request->identity_date))->format('Y-m-d'),
+        // 6) Créer la réservation (en mémoire d’abord)
+        $reservation = new \App\Models\Reservation([
+            'car_id'         => $car->id,
+
+            // conducteur principal
+            'first_name'            => $request->first_name,
+            'last_name'             => $request->last_name,
+            'date_of_birth'         => \Carbon\Carbon::parse(str_replace('/', '-', $request->date_of_birth))->format('Y-m-d'),
+            'place_of_birth'        => $request->place_of_birth,
+            'nationality'           => $request->nationality,
+            'identity_number'       => $request->identity_number,
+            'identity_date'         => \Carbon\Carbon::parse(str_replace('/', '-', $request->identity_date))->format('Y-m-d'),
             'driver_license_number' => $request->driver_license_number,
-            'license_date' => Carbon::parse(str_replace('/', '-', $request->license_date))->format('Y-m-d'),
-            'address' => $request->address,
-            'mobile_number' => $request->mobile_number,
-            'start_date' => $startDate->format('Y-m-d'),
-            'end_date' => $endDate->format('Y-m-d'),
-            'delivery_time' => $request->delivery_time,
-            'return_time' => $request->return_time,
-            'garantie' => $request->garantie,
-            'days' => $days,
+            'license_date'          => \Carbon\Carbon::parse(str_replace('/', '-', $request->license_date))->format('Y-m-d'),
+            'address'               => $request->address,
+            'mobile_number'         => $request->mobile_number,
+
+            // réservation
+            'start_date'    => $startDate->format('Y-m-d'),
+            'end_date'      => $endDate->format('Y-m-d'),
+            'delivery_time' => $deliveryTime,
+            'return_time'   => $returnTime,
+            'garantie'      => $request->garantie,
+            'days'          => $days,
             'price_per_day' => $car->price_per_day,
-            'total_price' => $totalPrice,
-            'status' => 'active',
-            'payment_method' => 'on_site',
-            'payment_status' => 'pending',
-            'numero_vol' => $request->numero_vol,
+            'total_price'   => $totalPrice,
+            'status'        => 'active',
+            'payment_method'=> 'on_site',
+            'payment_status'=> 'pending',
+
+            // options
+            'numero_vol'     => $request->numero_vol,
             'avec_chauffeur' => $request->boolean('avec_chauffeur'),
-            'siege_bebe' => $request->boolean('siege_bebe'),
-                'code' => $request->input('code'), // <-- ajout ici
-
-
+            'siege_bebe'     => $request->boolean('siege_bebe'),
+            'code'           => $request->input('code'),
         ]);
 
-        // Gère les images du conducteur principal
+        // Gérer la galerie du conducteur principal (sauvegarder chemins + appliquer aussi au client)
+        $galleryPaths = [];
         if ($request->hasFile('gallery')) {
-            $paths = array_map(function ($file) {
+            $galleryPaths = array_map(function ($file) {
                 return $file->store('reservations/gallery', 'public');
             }, $request->file('gallery'));
-            $reservation->gallery = json_encode($paths);
+            $reservation->gallery = json_encode($galleryPaths);
         }
 
-        // Crée ou récupère le client principal
-        Client::firstOrCreate(
-            ['identity_number' => $request->identity_number],
-            $request->only([
-                'first_name', 'last_name', 'identity_number',
-                'driver_license_number', 'address', 'nationality',
-                'mobile_number', 'identity_date', 'license_date',
-                'date_of_birth', 'place_of_birth',
-            ]) + [
-                'numero_vol' => $request->numero_vol,
+        // 7) Upsert client principal (table clients)
+        $client = \App\Models\Client::updateOrCreate(
+            ['identity_number' => $request->identity_number], // clé d’unicité
+            [
+                'first_name'            => $request->first_name,
+                'last_name'             => $request->last_name,
+                'date_of_birth'         => \Carbon\Carbon::parse(str_replace('/', '-', $request->date_of_birth))->format('Y-m-d'),
+                'place_of_birth'        => $request->place_of_birth,
+                'nationality'           => $request->nationality,
+                'identity_number'       => $request->identity_number,
+                'identity_date'         => \Carbon\Carbon::parse(str_replace('/', '-', $request->identity_date))->format('Y-m-d'),
+                'driver_license_number' => $request->driver_license_number,
+                'license_date'          => \Carbon\Carbon::parse(str_replace('/', '-', $request->license_date))->format('Y-m-d'),
+                'address'               => $request->address,
+                'mobile_number'         => $request->mobile_number,
+
+                // champs présents dans ton Client::$fillable
+                'gallery'       => !empty($galleryPaths) ? json_encode($galleryPaths) : null,
+                'is_blocked'    => $request->boolean('is_blocked'), // ignoré si non envoyé
+            ] + [
+                // options si tu veux aussi les garder côté clients
+                'numero_vol'     => $request->numero_vol ?? null,
                 'avec_chauffeur' => $request->boolean('avec_chauffeur'),
-                'siege_bebe' => $request->boolean('siege_bebe'),
+                'siege_bebe'     => $request->boolean('siege_bebe'),
             ]
         );
 
-        // Gestion du conducteur secondaire si renseigné
+        // 8) Conducteur secondaire (facultatif) -> upsert + lier à la réservation
         if ($request->filled('first_name_conducteur') && $request->filled('identity_number_conducteur')) {
-            $clientSecondaire = Client::firstOrNew(['identity_number' => $request->identity_number_conducteur]);
-            $clientSecondaire->fill([
-                'first_name' => $request->first_name_conducteur,
-                'last_name' => $request->last_name_conducteur,
-                'driver_license_number' => $request->driver_license_number_conducteur,
-                'address' => $request->address_conducteur,
-                'nationality' => $request->nationality_conducteur,
-                'mobile_number' => $request->mobile_number_conducteur,
-                'identity_date' => $request->identity_date_conducteur,
-                'license_date' => $request->license_date_conducteur,
-                'date_of_birth' => $request->date_of_birth_conducteur,
-                'place_of_birth' => $request->place_of_birth_conducteur,
-            ]);
 
-            // Images du conducteur secondaire
+            $gallery2Paths = [];
             if ($request->hasFile('gallery_conducteur')) {
-                $paths = array_map(function ($file) {
-                    return $file->store('reservations/gallery_conducteur', 'public');
+                $gallery2Paths = array_map(function ($file) {
+                    return $file->store('reservations/gallery', 'public');
                 }, $request->file('gallery_conducteur'));
-                $clientSecondaire->gallery = json_encode($paths);
-                $reservation->gallery_conducteur = json_encode($paths);
+                $reservation->gallery_conducteur = json_encode($gallery2Paths);
             }
 
-            $clientSecondaire->save();
+            $clientSecondaire = \App\Models\Client::updateOrCreate(
+                ['identity_number' => $request->identity_number_conducteur],
+                [
+                    'first_name'            => $request->first_name_conducteur,
+                    'last_name'             => $request->last_name_conducteur,
+                    'date_of_birth'         => $request->date_of_birth_conducteur ? \Carbon\Carbon::parse($request->date_of_birth_conducteur)->format('Y-m-d') : null,
+                    'place_of_birth'        => $request->place_of_birth_conducteur,
+                    'nationality'           => $request->nationality_conducteur,
+                    'identity_number'       => $request->identity_number_conducteur,
+                    'identity_date'         => $request->identity_date_conducteur ? \Carbon\Carbon::parse($request->identity_date_conducteur)->format('Y-m-d') : null,
+                    'driver_license_number' => $request->driver_license_number_conducteur,
+                    'license_date'          => $request->license_date_conducteur ? \Carbon\Carbon::parse($request->license_date_conducteur)->format('Y-m-d') : null,
+                    'address'               => $request->address_conducteur,
+                    'mobile_number'         => $request->mobile_number_conducteur,
+                    'gallery_conducteur'    => !empty($gallery2Paths) ? json_encode($gallery2Paths) : null,
+                ]
+            );
 
-            // Lier les données du conducteur secondaire à la réservation
+            // Lier les infos secondaires dans la réservation
             $reservation->fill([
-                'first_name_conducteur' => $clientSecondaire->first_name,
-                'last_name_conducteur' => $clientSecondaire->last_name,
-                'identity_number_conducteur' => $clientSecondaire->identity_number,
+                'first_name_conducteur'            => $clientSecondaire->first_name,
+                'last_name_conducteur'             => $clientSecondaire->last_name,
+                'identity_number_conducteur'       => $clientSecondaire->identity_number,
                 'driver_license_number_conducteur' => $clientSecondaire->driver_license_number,
-                'address_conducteur' => $clientSecondaire->address,
-                'nationality_conducteur' => $clientSecondaire->nationality,
-                'mobile_number_conducteur' => $clientSecondaire->mobile_number,
-                'identity_date_conducteur' => $clientSecondaire->identity_date,
-                'license_date_conducteur' => $clientSecondaire->license_date,
-                'date_of_birth_conducteur' => $clientSecondaire->date_of_birth,
-                'place_of_birth_conducteur' => $clientSecondaire->place_of_birth,
+                'address_conducteur'               => $clientSecondaire->address,
+                'nationality_conducteur'           => $clientSecondaire->nationality,
+                'mobile_number_conducteur'         => $clientSecondaire->mobile_number,
+                'identity_date_conducteur'         => $clientSecondaire->identity_date,
+                'license_date_conducteur'          => $clientSecondaire->license_date,
+                'date_of_birth_conducteur'         => $clientSecondaire->date_of_birth,
+                'place_of_birth_conducteur'        => $clientSecondaire->place_of_birth,
             ]);
         }
 
-                $reservation->save();
-        
-        return redirect()->route('home')
-            ->with('success', 'Réservation créée avec succès ! Code : ' . $request->input('code'))
-            ->with('success_reservation', [
-                'car' => $car->brand . ' ' . $car->model,
-                'start_date' => $startDate->format('Y-m-d'),
-                'end_date' => $endDate->format('Y-m-d'),
-                'total_price' => number_format($totalPrice, 2, '.', ''),
-                'code' => $request->input('code'),
-            ]);
+        // 9) Sauvegarde définitive
+        $reservation->save();
 
-    } catch (\Exception $e) {
-        return redirect()->back()->with('error', 'Une erreur est survenue : ' . $e->getMessage());
-    }
+        return redirect()
+            ->route('home')
+            ->with('success', 'Réservation créée avec succès !')
+            ->with('success_reservation', [
+                'car'        => $car->brand . ' ' . $car->model,
+                'start_date' => $startDate->format('Y-m-d'),
+                'end_date'   => $endDate->format('Y-m-d'),
+                'total_price'=> number_format($totalPrice, 2, '.', ''),
+                'code'       => $request->input('code'),
+            ]);
+    });
 }
+
 
 
     
