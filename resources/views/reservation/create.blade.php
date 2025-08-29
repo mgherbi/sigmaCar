@@ -47,6 +47,15 @@
                         $idDate  = isset($client) && $client->identity_date   ? \Carbon\Carbon::parse($client->identity_date)->format('Y-m-d')   : '';
                         $licDate = isset($client) && $client->license_date    ? \Carbon\Carbon::parse($client->license_date)->format('Y-m-d')    : '';
                     @endphp
+                    @if ($errors->any())
+    <div class="mb-4 p-3 rounded bg-red-50 text-red-700">
+        <ul class="list-disc list-inside text-sm">
+            @foreach ($errors->all() as $error)
+                <li>{{ $error }}</li>
+            @endforeach
+        </ul>
+    </div>
+@endif
 
                     <form action="{{ route('reservation.store', ['car_id' => $car->id]) }}" method="POST" enctype="multipart/form-data">
                         @csrf
@@ -350,55 +359,39 @@
                                     #preview img:hover{transform:scale(1.05);box-shadow:0 6px 12px rgba(0,0,0,0.2);}
                                 </style>
 
-                                <script>
-                                    const galleryInput = document.getElementById('gallery');
-                                    const previewDiv   = document.getElementById('preview');
-                                    const form         = document.querySelector('form');
+<script>
+  // Aperçu images — pas de contrainte de "3 minimum"
+  const galleryInput = document.getElementById('gallery');
+  const previewDiv   = document.getElementById('preview');
 
-                                    const fields = ['first_name','last_name','date_of_birth','place_of_birth','nationality','identity_number','identity_date','driver_license_number','license_date','address','mobile_number'];
+  if (galleryInput) {
+    galleryInput.addEventListener('change', function () {
+      previewDiv.innerHTML = "";
+      Array.from(galleryInput.files).forEach(file => {
+        const fr = new FileReader();
+        fr.onload = e => {
+          const img = document.createElement('img');
+          img.src = e.target.result;
+          img.className = "max-w-xs max-h-32 mx-auto mb-2";
+          previewDiv.appendChild(img);
+        };
+        fr.readAsDataURL(file);
+      });
+    });
+  }
 
-                                    if (galleryInput) {
-                                        galleryInput.addEventListener('change', function () {
-                                            previewDiv.innerHTML = "";
-                                            if (galleryInput.files.length < 3) {
-                                                alert("Vous devez sélectionner au moins 3 images.");
-                                                galleryInput.value = "";
-                                                return;
-                                            }
-                                            Array.from(galleryInput.files).forEach(file => {
-                                                const fr = new FileReader();
-                                                fr.onload = e => {
-                                                    const img = document.createElement('img');
-                                                    img.src = e.target.result;
-                                                    img.className = "max-w-xs max-h-32 mx-auto mb-2";
-                                                    previewDiv.appendChild(img);
-                                                };
-                                                fr.readAsDataURL(file);
-                                            });
-                                        });
-                                    }
+  // ⚠️ Ne bloque PAS la soumission côté client : la validation serveur s'en charge.
+  // Si tu veux un rappel non bloquant, affiche juste un warning si < 3 images.
+  const form = document.querySelector('form');
+  if (form) {
+    form.addEventListener('submit', function () {
+      if (galleryInput && galleryInput.files.length > 0 && galleryInput.files.length < ) {
+        console.warn("Moins de 3 images sélectionnées (autorisé côté serveur).");
+      }
+    });
+  }
+</script>
 
-                                    if (form) {
-                                        form.addEventListener('submit', function (e) {
-                                            let errors = [];
-                                            if (galleryInput && galleryInput.files.length < 3) {
-                                                errors.push("Vous devez sélectionner au moins 3 images.");
-                                            }
-                                            fields.forEach(id => {
-                                                const input = document.getElementById(id);
-                                                if (!input || input.value.trim() === '') {
-                                                    let label = id.replace(/_/g, ' ');
-                                                    label = label.charAt(0).toUpperCase() + label.slice(1);
-                                                    errors.push(`Le champ ${label} est obligatoire.`);
-                                                }
-                                            });
-                                            if (errors.length > 0) {
-                                                e.preventDefault();
-                                                alert(errors.join('\n'));
-                                            }
-                                        });
-                                    }
-                                </script>
 
                                 {{-- Dates & heures (hidden) --}}
                                 <input type="hidden" name="start_date"    id="start_date"    value="{{ $start_date ?? request('start_date') }}">
@@ -703,9 +696,8 @@
     </script>
 
 <script>
-/** 2e partie corrigée — gestion du 2e conducteur **/
+/** Gestion du 2ᵉ conducteur (corrigée) **/
 (function () {
-  // crée/retourne le conteneur d’injection à l’intérieur de #second-driver-form (qui est dans le <form>)
   function ensureDriverFormContainer() {
     const host = document.getElementById('second-driver-form');
     if (!host) return null;
@@ -719,7 +711,19 @@
     return c;
   }
 
-  // Affiche/masque la zone 2e conducteur
+  // Helpers pour dates & images
+  function toDateValue(v) {
+    if (!v) return '';
+    // accepte "YYYY-MM-DD" ou "YYYY-MM-DD HH:mm:ss"
+    return String(v).slice(0, 10);
+  }
+  function imgSrc(path) {
+    // si le JSON stocke "reservations/gallery/xxx.png"
+    // on affiche via /storage/...
+    if (!path) return '';
+    return path.startsWith('/storage/') ? path : '/storage/' + path;
+  }
+
   window.toggleSecondDriverForm = function () {
     const el = document.getElementById('second-driver-form');
     if (el) el.style.display = 'block';
@@ -735,7 +739,7 @@
     if (cin) cin.value = '';
   };
 
-  // Chargement du 2e conducteur par CIN (pré-remplissage si trouvé)
+  // Chargement/pré-remplissage par CIN
   window.showForm = function () {
     const cinInput = document.getElementById('second_driver_cin');
     const cin = (cinInput?.value || '').trim();
@@ -753,13 +757,13 @@
         if (data.success) {
           const client = data.client || {};
           let gallery = [];
-          try { gallery = client.gallery ? JSON.parse(client.gallery) : []; } catch (e) { gallery = []; }
+          try { gallery = client.gallery ? (Array.isArray(client.gallery) ? client.gallery : JSON.parse(client.gallery)) : []; } catch(e){ gallery = []; }
 
           const imagesHtml = gallery.length
             ? `<div class="flex flex-col md:col-span-2">
                  <label class="mb-1 font-medium text-green-600">Pièces enregistrées</label>
                  <div class="flex flex-wrap gap-2">
-                   ${gallery.map(src => `<img src="${src}" class="w-20 h-20 object-cover border rounded-md" alt="">`).join('')}
+                   ${gallery.map(src => `<img src="${imgSrc(src)}" class="w-20 h-20 object-cover border rounded-md" alt="">`).join('')}
                  </div>
                </div>`
             : '';
@@ -774,38 +778,48 @@
                 <label class="mb-1 font-medium text-green-600">Prénom</label>
                 <input type="text" name="first_name_conducteur" value="${client.first_name ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
+
               <div class="flex flex-col">
                 <label class="mb-1 font-medium text-green-600">Date de naissance</label>
-                <input type="text" name="date_of_birth_conducteur" value="${client.date_of_birth ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
+                <input type="date" name="date_of_birth_conducteur" value="${toDateValue(client.date_of_birth)}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
               <div class="flex flex-col">
                 <label class="mb-1 font-medium text-green-600">Lieu de naissance</label>
                 <input type="text" name="place_of_birth_conducteur" value="${client.place_of_birth ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
+
               <div class="flex flex-col">
                 <label class="mb-1 font-medium text-green-600">Nationalité</label>
                 <input type="text" name="nationality_conducteur" value="${client.nationality ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
               <div class="flex flex-col">
                 <label class="mb-1 font-medium text-green-600">Numéro CIN</label>
-                <input type="text" name="identity_number_conducteur" value="${client.identity_number ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
+                <input type="text" name="identity_number_conducteur" value="${client.identity_number ?? cin}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
+
               <div class="flex flex-col">
                 <label class="mb-1 font-medium text-green-600">Date CIN</label>
-                <input type="text" name="identity_date_conducteur" value="${client.identity_date ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
+                <input type="date" name="identity_date_conducteur" value="${toDateValue(client.identity_date)}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
               <div class="flex flex-col">
                 <label class="mb-1 font-medium text-green-600">N° Permis</label>
                 <input type="text" name="driver_license_number_conducteur" value="${client.driver_license_number ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
+
               <div class="flex flex-col">
                 <label class="mb-1 font-medium text-green-600">Date Permis</label>
-                <input type="text" name="license_date_conducteur" value="${client.license_date ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
+                <input type="date" name="license_date_conducteur" value="${toDateValue(client.license_date)}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
+              <div class="flex flex-col">
+                <label class="mb-1 font-medium text-green-600">Téléphone</label>
+                <input type="text" name="mobile_number_conducteur" value="${client.mobile_number ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
+              </div>
+
               <div class="flex flex-col md:col-span-2">
                 <label class="mb-1 font-medium text-green-600">Adresse</label>
                 <input type="text" name="address_conducteur" value="${client.address ?? ''}" class="bg-white text-gray-800 border border-gray-300 rounded px-3 py-2" />
               </div>
+
               ${imagesHtml}
             </div>
           `;
@@ -814,6 +828,7 @@
             <div class="p-6 bg-gray-100 rounded-xl shadow-md text-gray-800 space-y-4">
               <p class="text-lg font-semibold">Aucun client trouvé. Veuillez remplir manuellement :</p>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-2">
+
                 <div>
                   <label class="block mb-1 text-green-600 font-medium">Nom</label>
                   <input type="text" name="last_name_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2" required>
@@ -822,6 +837,7 @@
                   <label class="block mb-1 text-green-600 font-medium">Prénom</label>
                   <input type="text" name="first_name_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2" required>
                 </div>
+
                 <div>
                   <label class="block mb-1 text-green-600 font-medium">Date de naissance</label>
                   <input type="date" name="date_of_birth_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
@@ -830,6 +846,7 @@
                   <label class="block mb-1 text-green-600 font-medium">Lieu de naissance</label>
                   <input type="text" name="place_of_birth_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
                 </div>
+
                 <div>
                   <label class="block mb-1 text-green-600 font-medium">Nationalité</label>
                   <input type="text" name="nationality_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
@@ -838,6 +855,7 @@
                   <label class="block mb-1 text-green-600 font-medium">Numéro de carte d'identité</label>
                   <input type="text" name="identity_number_conducteur" value="${cin}" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
                 </div>
+
                 <div>
                   <label class="block mb-1 text-green-600 font-medium">Date d'identité</label>
                   <input type="date" name="identity_date_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
@@ -846,14 +864,16 @@
                   <label class="block mb-1 text-green-600 font-medium">Numéro de permis</label>
                   <input type="text" name="driver_license_number_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2" required>
                 </div>
+
                 <div>
                   <label class="block mb-1 text-green-600 font-medium">Date de permis</label>
                   <input type="date" name="license_date_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
                 </div>
                 <div>
-                  <label class="block mb-1 text-green-600 font-medium">Adresse</label>
-                  <input type="text" name="address_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
+                  <label class="block mb-1 text-green-600 font-medium">Numéro de téléphone</label>
+                  <input type="text" name="mobile_number_conducteur" class="w-full bg-white border border-gray-300 rounded px-3 py-2">
                 </div>
+
                 <div class="md:col-span-2">
                   <label class="block text-sm font-medium leading-6 text-gray-900">Télécharger carte d'identité et permis (recto/verso)</label>
                   <input type="file" name="gallery_conducteur[]" id="gallery_conducteur" accept="image/*" multiple
@@ -871,5 +891,6 @@
   };
 })();
 </script>
+
 
 @endsection

@@ -395,6 +395,36 @@
        </script>
    @endif
    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+   @if (session('success'))
+<script>
+  const title = @json(session('success'));
+  const r     = @json(session('success_reservation')); // objet ou null
+
+  let html = '';
+  if (r) {
+    html = `
+      <div style="text-align:left">
+        <p><b>Voiture :</b> ${r.car ?? '-'}</p>
+        <p><b>Période :</b> ${r.start_date ?? '-'} → ${r.end_date ?? '-'} (${r.days ?? '-'} jour(s))</p>
+        <p><b>Heures :</b> ${r.delivery_time ?? '-'} → ${r.return_time ?? '-'}</p>
+        <p><b>Total :</b> ${r.total_price ?? '-'} DT</p>
+        ${r.code ? `<p><b>Code :</b> ${r.code}</p>` : ''}
+        ${r.show_url ? `<p style="margin-top:8px"><a href="${r.show_url}" class="swal2-confirm swal2-styled" style="text-decoration:none">Voir la réservation</a></p>` : ''}
+      </div>
+    `;
+  }
+
+  Swal.fire({
+    icon: 'success',
+    title: title,
+    html: html,
+    timer: r ? undefined : 3000, // si on a des détails, pas d’auto-fermeture
+    showConfirmButton: !r,       // bouton OK seulement si pas de détails
+  });
+</script>
+@endif
+
+
 </body>
 
 <!-- Mirrored from themesflat.co/html/motorxhtml/ by HTTrack Website Copier/3.x [XR&CO'2014], Fri, 27 Jun 2025 14:05:40 GMT -->

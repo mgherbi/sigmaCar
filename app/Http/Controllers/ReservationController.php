@@ -87,116 +87,149 @@ class ReservationController extends Controller
      * Store a newly created resource in storage.
      */
     public function store(Request $request, $car_id)
-    {
-        return \DB::transaction(function () use ($request, $car_id) {
+{
+    // IMPORTANT : ta route POST doit ressembler à
+    // Route::post('/reservation/{car_id}', [ReservationController::class, 'store'])->name('reservation.store');
 
-            // 1) Vérifier la voiture
-            $car = \App\Models\Car::findOrFail($car_id);
+    $car = Car::findOrFail($car_id);
 
-            // 2) Valider l'input
-            $validated = $request->validate([
-                // Conducteur principal (obligatoire)
-                'first_name'            => 'required|string|max:255',
-                'last_name'             => 'required|string|max:255',
-                'date_of_birth'         => 'required|date',
-                'place_of_birth'        => 'required|string|max:255',
-                'nationality'           => 'required|string|max:255',
-                'identity_number'       => 'required|string|max:255',
-                'identity_date'         => 'required|date',
-                'driver_license_number' => 'required|string|max:255',
-                'license_date'          => 'required|date',
-                'address'               => 'required|string|max:255',
-                'mobile_number'         => 'required|string|max:255',
-                'gallery'               => 'nullable|array|min:0',
-                'gallery.*'             => 'image|mimes:jpeg,png,jpg,gif,svg|max:10240',
+    // 1) Validation
+    $validated = $request->validate([
+        // conducteur principal
+        'first_name'            => 'required|string|max:255',
+        'last_name'             => 'required|string|max:255',
+        'date_of_birth'         => 'required|date',
+        'place_of_birth'        => 'required|string|max:255',
+        'nationality'           => 'required|string|max:255',
+        'identity_number'       => 'required|string|max:255',
+        'identity_date'         => 'required|date',
+        'driver_license_number' => 'required|string|max:255',
+        'license_date'          => 'required|date',
+        'address'               => 'required|string|max:255',
+        'mobile_number'         => 'required|string|max:30',
 
-                // Réservation (obligatoire)
-                'start_date'   => 'required|date|after_or_equal:today',
-                'end_date'     => 'required|date|after_or_equal:start_date',
-                'delivery_time'=> 'required|date_format:H:i',
-                'return_time'  => 'required|date_format:H:i',
-                'garantie'     => 'required|numeric|min:0',
+        'gallery'               => 'nullable|array',
+        'gallery.*'             => 'image|mimes:jpeg,png,jpg,gif,svg|max:10240',
 
-                // Options (facultatif)
-                'numero_vol'     => 'nullable|string|max:255',
-                'avec_chauffeur' => 'nullable|boolean',
-                'siege_bebe'     => 'nullable|boolean',
-                'code'           => 'nullable|string|max:255',
+        // réservation (laisse nullable: on met des défauts si vide)
+        'start_date'            => 'nullable|date',
+        'end_date'              => 'nullable|date',
+        'delivery_time'         => 'nullable|date_format:H:i',
+        'return_time'           => 'nullable|date_format:H:i',
+        'garantie'              => 'nullable|numeric|min:0',
 
-                // Conducteur secondaire (facultatif)
-                'first_name_conducteur'            => 'nullable|string|max:255',
-                'last_name_conducteur'             => 'nullable|string|max:255',
-                'date_of_birth_conducteur'         => 'nullable|date',
-                'place_of_birth_conducteur'        => 'nullable|string|max:255',
-                'nationality_conducteur'           => 'nullable|string|max:255',
-                'identity_number_conducteur'       => 'nullable|string|max:255',
-                'identity_date_conducteur'         => 'nullable|date',
-                'driver_license_number_conducteur' => 'nullable|string|max:255',
-                'license_date_conducteur'          => 'nullable|date',
-                'address_conducteur'               => 'nullable|string|max:255',
-                'mobile_number_conducteur'         => 'nullable|string|max:255',
-                'gallery_conducteur'               => 'nullable|array',
-                'gallery_conducteur.*'             => 'nullable|image|mimes:jpeg,png,jpg,gif,svg|max:5120',
-            ]);
-            if (!isset($validated['mobile_number']) || $validated['mobile_number'] === null) {
-                return back()
-                    ->withErrors(['mobile_number' => 'Le numéro de téléphone est manquant. Vérifie name="mobile_number" et que le champ est bien dans le <form>.'])
-                    ->withInput();
+        // options
+        'numero_vol'            => 'nullable|string|max:255',
+        'avec_chauffeur'        => 'nullable|boolean',
+        'siege_bebe'            => 'nullable|boolean',
+        'code'                  => 'nullable|string|max:255',
+
+        // 2e conducteur
+        'first_name_conducteur'            => 'nullable|string|max:255',
+        'last_name_conducteur'             => 'nullable|string|max:255',
+        'date_of_birth_conducteur'         => 'nullable|date',
+        'place_of_birth_conducteur'        => 'nullable|string|max:255',
+        'nationality_conducteur'           => 'nullable|string|max:255',
+        'identity_number_conducteur'       => 'nullable|string|max:255',
+        'identity_date_conducteur'         => 'nullable|date',
+        'driver_license_number_conducteur' => 'nullable|string|max:255',
+        'license_date_conducteur'          => 'nullable|date',
+        'address_conducteur'               => 'nullable|string|max:255',
+        // ⚠️ Evite l’INSERT NULL sur mobile_number si ta colonne est NOT NULL :
+        'mobile_number_conducteur'         => 'required_with:first_name_conducteur,identity_number_conducteur|string|max:30',
+        'gallery_conducteur'               => 'nullable|array',
+        'gallery_conducteur.*'             => 'nullable|image|mimes:jpeg,png,jpg,gif,svg|max:5120',
+    ]);
+
+    // 2) Valeurs par défaut (si champs hidden manquent)
+    $startDate    = $request->filled('start_date')
+        ? Carbon::parse($request->start_date)
+        : Carbon::parse(session('start_date', now()->toDateString()));
+
+    $endDate      = $request->filled('end_date')
+        ? Carbon::parse($request->end_date)
+        : Carbon::parse(session('end_date', $startDate->copy()->addDay()->toDateString()));
+
+    $deliveryTime = $request->input('delivery_time', session('delivery_time', '09:00'));
+    $returnTime   = $request->input('return_time',   session('return_time',   '09:00'));
+    $garantie     = $request->input('garantie', 0);
+
+    // 3) Chevauchement précis
+    $startDT = Carbon::parse($startDate->format('Y-m-d').' '.$deliveryTime);
+    $endDT   = Carbon::parse($endDate->format('Y-m-d').' '.$returnTime);
+
+    $overlapExists = Reservation::where('car_id', $car->id)
+        ->where('status', '!=', 'cancelled')
+        ->whereRaw('(TIMESTAMP(start_date, delivery_time) < ?) AND (TIMESTAMP(end_date, return_time) > ?)', [$endDT, $startDT])
+        ->exists();
+
+    if ($overlapExists) {
+        return back()
+            ->withErrors(['dates' => 'Cette voiture est déjà réservée dans l’intervalle choisi.'])
+            ->withInput();
+    }
+
+    // 4) Prix
+    $days       = max(1, $startDate->diffInDays($endDate) ?: 1);
+    $priceDaily = (float) $car->price_per_day;
+    if (!is_null($car->reduce)) {
+        $priceDaily = $priceDaily * (1 - ($car->reduce / 100));
+    }
+    $totalPrice = round($days * $priceDaily, 2);
+
+    // 5) Transaction
+    return DB::transaction(function () use ($request, $validated, $car, $startDate, $endDate, $deliveryTime, $returnTime, $garantie, $days, $totalPrice) {
+        // Upload galerie principal -> tableau (PAS json_encode)
+        $galleryPaths = [];
+        if ($request->hasFile('gallery')) {
+            foreach ($request->file('gallery') as $file) {
+                $galleryPaths[] = $file->store('reservations/gallery', 'public');
             }
+        }
 
-            // 3) Normaliser dates
-            $startDate     = \Carbon\Carbon::parse($request->start_date);
-            $endDate       = \Carbon\Carbon::parse($request->end_date);
-            $deliveryTime  = $request->delivery_time;
-            $returnTime    = $request->return_time;
-
-            // Combiner date + heure pour test de chevauchement précis
-            $startDT = \Carbon\Carbon::parse($startDate->format('Y-m-d') . ' ' . $deliveryTime);
-            $endDT   = \Carbon\Carbon::parse($endDate->format('Y-m-d') . ' ' . $returnTime);
-
-            // 4) Empêcher les chevauchements (même voiture)
-            $overlapExists = \App\Models\Reservation::where('car_id', $car->id)
-                ->where('status', '!=', 'cancelled')
-                ->whereRaw('(TIMESTAMP(start_date, delivery_time) < ?) AND (TIMESTAMP(end_date, return_time) > ?)', [
-                    $endDT, $startDT
-                ])
-                ->exists();
-
-            if ($overlapExists) {
-                return back()
-                    ->withErrors(['dates' => 'Cette voiture est déjà réservée dans l’intervalle choisi.'])
-                    ->withInput();
-            }
-
-            // 5) Calcul prix
-            $days = max(1, $startDate->diffInDays($endDate) ?: 1);
-            $daily = (float) $car->price_per_day;
-            if (isset($car->reduce)) {
-                $daily = $daily * (1 - ($car->reduce / 100));
-            }
-            $totalPrice = round($days * $daily, 2);
-
-            // 6) Créer la réservation (en mémoire d’abord)
-            $reservation = new \App\Models\Reservation([
-                'car_id'                => $car->id,
+        // Upsert du client principal
+        Client::updateOrCreate(
+            ['identity_number' => $validated['identity_number']],
+            [
                 'first_name'            => $validated['first_name'],
                 'last_name'             => $validated['last_name'],
-                'date_of_birth'         => \Carbon\Carbon::parse(str_replace('/', '-', $validated['date_of_birth']))->format('Y-m-d'),
+                'date_of_birth'         => Carbon::parse($validated['date_of_birth'])->format('Y-m-d'),
                 'place_of_birth'        => $validated['place_of_birth'],
                 'nationality'           => $validated['nationality'],
-                'identity_number'       => $validated['identity_number'],
-                'identity_date'         => \Carbon\Carbon::parse(str_replace('/', '-', $validated['identity_date']))->format('Y-m-d'),
+                'identity_date'         => Carbon::parse($validated['identity_date'])->format('Y-m-d'),
                 'driver_license_number' => $validated['driver_license_number'],
-                'license_date'          => \Carbon\Carbon::parse(str_replace('/', '-', $validated['license_date']))->format('Y-m-d'),
+                'license_date'          => Carbon::parse($validated['license_date'])->format('Y-m-d'),
                 'address'               => $validated['address'],
-                'mobile_number'         => $validated['mobile_number'], // <- clé !
+                'mobile_number'         => $validated['mobile_number'],
+                'gallery'               => $galleryPaths, // <- array si cast en 'array'
+            ]
+        );
 
-                // réservation
-                'start_date'    => $startDate->format('Y-m-d'),
+        // Création réservation
+        $reservation = new Reservation([
+            // 'user_id' => auth()->id(),  // ❌ uniquement si la colonne existe en DB
+            'car_id'         => $car->id,
+
+            // conducteur principal
+            'first_name'            => $validated['first_name'],
+            'last_name'             => $validated['last_name'],
+            'date_of_birth'         => Carbon::parse($validated['date_of_birth'])->format('Y-m-d'),
+            'place_of_birth'        => $validated['place_of_birth'],
+            'nationality'           => $validated['nationality'],
+            'identity_number'       => $validated['identity_number'],
+            'identity_date'         => Carbon::parse($validated['identity_date'])->format('Y-m-d'),
+            'driver_license_number' => $validated['driver_license_number'],
+            'license_date'          => Carbon::parse($validated['license_date'])->format('Y-m-d'),
+            'address'               => $validated['address'],
+            'mobile_number'         => $validated['mobile_number'],
+            'gallery'               => $galleryPaths, // <- array
+
+            // réservation
+            'start_date'    => $startDate->format('Y-m-d'),
             'end_date'      => $endDate->format('Y-m-d'),
             'delivery_time' => $deliveryTime,
             'return_time'   => $returnTime,
-            'garantie'      => $validated['garantie'],
+            'garantie'      => $garantie,
             'days'          => $days,
             'price_per_day' => $car->price_per_day,
             'total_price'   => $totalPrice,
@@ -204,104 +237,78 @@ class ReservationController extends Controller
             'payment_method'=> 'on_site',
             'payment_status'=> 'pending',
 
-            'numero_vol'     => $validated['numero_vol'] ?? null,
+            // options
+            'numero_vol'     => $request->input('numero_vol'),
             'avec_chauffeur' => $request->boolean('avec_chauffeur'),
             'siege_bebe'     => $request->boolean('siege_bebe'),
-            'code'           => $validated['code'] ?? null,
-            ]);
+            'code'           => $request->input('code'),
+        ]);
 
-            // Galerie conducteur principal
-            $galleryPaths = [];
-            if ($request->hasFile('gallery')) {
-                $galleryPaths = array_map(function ($file) {
-                    return $file->store('reservations/gallery', 'public');
-                }, $request->file('gallery'));
-                $reservation->gallery = json_encode($galleryPaths);
+        // 2e conducteur (facultatif)
+        if ($request->filled('first_name_conducteur') && $request->filled('identity_number_conducteur')) {
+            $gallery2Paths = [];
+            if ($request->hasFile('gallery_conducteur')) {
+                foreach ($request->file('gallery_conducteur') as $file) {
+                    $gallery2Paths[] = $file->store('reservations/gallery', 'public');
+                }
             }
 
-            // 7) Upsert Client (table clients)
-            $client = \App\Models\Client::updateOrCreate(
-                ['identity_number' => $validated['identity_number']],
+            $clientSecond = Client::updateOrCreate(
+                ['identity_number' => $request->identity_number_conducteur],
                 [
-                    'first_name'            => $validated['first_name'],
-                    'last_name'             => $validated['last_name'],
-                    'date_of_birth'         => \Carbon\Carbon::parse(str_replace('/', '-', $validated['date_of_birth']))->format('Y-m-d'),
-                    'place_of_birth'        => $validated['place_of_birth'],
-                    'nationality'           => $validated['nationality'],
-                    'identity_number'       => $validated['identity_number'],
-                    'identity_date'         => \Carbon\Carbon::parse(str_replace('/', '-', $validated['identity_date']))->format('Y-m-d'),
-                    'driver_license_number' => $validated['driver_license_number'],
-                    'license_date'          => \Carbon\Carbon::parse(str_replace('/', '-', $validated['license_date']))->format('Y-m-d'),
-                    'address'               => $validated['address'],
-                    'mobile_number'         => $validated['mobile_number'], // <- clé !
-    
-                    'gallery'       => !empty($galleryPaths) ? json_encode($galleryPaths) : null,
-                    'is_blocked'    => (bool) $request->boolean('is_blocked'),
-                    'numero_vol'    => $validated['numero_vol'] ?? null,
-                    'avec_chauffeur'=> $request->boolean('avec_chauffeur'),
-                    'siege_bebe'    => $request->boolean('siege_bebe'),
+                    'first_name'            => $request->first_name_conducteur,
+                    'last_name'             => $request->last_name_conducteur,
+                    'date_of_birth'         => $request->date_of_birth_conducteur ? Carbon::parse($request->date_of_birth_conducteur)->format('Y-m-d') : null,
+                    'place_of_birth'        => $request->place_of_birth_conducteur,
+                    'nationality'           => $request->nationality_conducteur,
+                    'identity_date'         => $request->identity_date_conducteur ? Carbon::parse($request->identity_date_conducteur)->format('Y-m-d') : null,
+                    'driver_license_number' => $request->driver_license_number_conducteur,
+                    'license_date'          => $request->license_date_conducteur ? Carbon::parse($request->license_date_conducteur)->format('Y-m-d') : null,
+                    'address'               => $request->address_conducteur,
+                    'mobile_number'         => $request->mobile_number_conducteur ?? '', // évite NULL si NOT NULL
+                    'gallery'               => $gallery2Paths, // <- array
                 ]
             );
-            // 8) Conducteur secondaire (facultatif)
-            if ($request->filled('first_name_conducteur') && $request->filled('identity_number_conducteur')) {
 
-                $gallery2Paths = [];
-                if ($request->hasFile('gallery_conducteur')) {
-                    $gallery2Paths = array_map(function ($file) {
-                        return $file->store('reservations/gallery', 'public');
-                    }, $request->file('gallery_conducteur'));
-                    $reservation->gallery_conducteur = json_encode($gallery2Paths);
-                }
+            // recopier dans la réservation
+            $reservation->fill([
+                'first_name_conducteur'            => $clientSecond->first_name,
+                'last_name_conducteur'             => $clientSecond->last_name,
+                'identity_number_conducteur'       => $clientSecond->identity_number,
+                'driver_license_number_conducteur' => $clientSecond->driver_license_number,
+                'address_conducteur'               => $clientSecond->address,
+                'nationality_conducteur'           => $clientSecond->nationality,
+                'mobile_number_conducteur'         => $clientSecond->mobile_number,
+                'identity_date_conducteur'         => $clientSecond->identity_date,
+                'license_date_conducteur'          => $clientSecond->license_date,
+                'date_of_birth_conducteur'         => $clientSecond->date_of_birth,
+                'place_of_birth_conducteur'        => $clientSecond->place_of_birth,
+            ]);
+        }
 
-                $clientSecondaire = \App\Models\Client::updateOrCreate(
-                    ['identity_number' => $request->identity_number_conducteur],
-                    [
-                        'first_name'            => $request->first_name_conducteur,
-                        'last_name'             => $request->last_name_conducteur,
-                        'date_of_birth'         => $request->date_of_birth_conducteur ? \Carbon\Carbon::parse($request->date_of_birth_conducteur)->format('Y-m-d') : null,
-                        'place_of_birth'        => $request->place_of_birth_conducteur,
-                        'nationality'           => $request->nationality_conducteur,
-                        'identity_number'       => $request->identity_number_conducteur,
-                        'identity_date'         => $request->identity_date_conducteur ? \Carbon\Carbon::parse($request->identity_date_conducteur)->format('Y-m-d') : null,
-                        'driver_license_number' => $request->driver_license_number_conducteur,
-                        'license_date'          => $request->license_date_conducteur ? \Carbon\Carbon::parse($request->license_date_conducteur)->format('Y-m-d') : null,
-                        'address'               => $request->address_conducteur,
-                        'mobile_number'         => $request->mobile_number_conducteur,
-                        'gallery_conducteur'    => !empty($gallery2Paths) ? json_encode($gallery2Paths) : null,
-                    ]
-                );
+        if (!$reservation->save()) {
+            throw new \RuntimeException('Échec de l’enregistrement de la réservation.');
+        }
 
-                // Lier dans la réservation
-                $reservation->fill([
-                    'first_name_conducteur'            => $clientSecondaire->first_name,
-                    'last_name_conducteur'             => $clientSecondaire->last_name,
-                    'identity_number_conducteur'       => $clientSecondaire->identity_number,
-                    'driver_license_number_conducteur' => $clientSecondaire->driver_license_number,
-                    'address_conducteur'               => $clientSecondaire->address,
-                    'nationality_conducteur'           => $clientSecondaire->nationality,
-                    'mobile_number_conducteur'         => $clientSecondaire->mobile_number,
-                    'identity_date_conducteur'         => $clientSecondaire->identity_date,
-                    'license_date_conducteur'          => $clientSecondaire->license_date,
-                    'date_of_birth_conducteur'         => $clientSecondaire->date_of_birth,
-                    'place_of_birth_conducteur'        => $clientSecondaire->place_of_birth,
-                ]);
-            }
-
-            // 9) Sauvegarde
-            $reservation->save();
-
-            return redirect()
-                ->route('home')
-                ->with('success', 'Réservation créée avec succès !')
-                ->with('success_reservation', [
-                    'car'        => $car->brand . ' ' . $car->model,
-                    'start_date' => $startDate->format('Y-m-d'),
-                    'end_date'   => $endDate->format('Y-m-d'),
-                    'total_price'=> number_format($totalPrice, 2, '.', ''),
-                    'code'       => $request->input('code'),
-                ]);
-        });
-    }
+        // Tout OK -> redirection
+        return redirect()
+            ->route('home')
+            ->with('success', 'Réservation créée avec succès !')
+            ->with('success_reservation', [
+                'reservation_id' => $reservation->id,
+                'car'            => $car->brand.' '.$car->model.' '.$car->engine,
+                'start_date'     => $startDate->format('d/m/Y'),
+                'end_date'       => $endDate->format('d/m/Y'),
+                'days'           => $days,
+                'delivery_time'  => $deliveryTime,
+                'return_time'    => $returnTime,
+                'total_price'    => number_format($totalPrice, 2, '.', ''),
+                'code'           => $request->input('code'),
+                // 'show_url'    => route('reservation.show', $reservation->id),
+            ]);
+    });
+}
+    
 
     public function getReservedDates(Request $request)
     {
@@ -558,27 +565,28 @@ class ReservationController extends Controller
     public function checkCin($cin)
     {
         try {
-            $client = Reservation::where('identity_number', $cin)->first();
-
+            $client = Client::where('identity_number', $cin)->first();
+    
             if ($client) {
                 return response()->json([
                     'success' => true,
-                    'client' => $client
-                ]);
-            } else {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Client non trouvé'
+                    'client'  => $client
                 ]);
             }
-        } catch (\Exception $e) {
+    
             return response()->json([
                 'success' => false,
-                'error' => $e->getMessage()
+                'message' => 'Client non trouvé'
+            ]);
+        } catch (\Throwable $e) {
+            report($e);
+            return response()->json([
+                'success' => false,
+                'error'   => 'Erreur interne'
             ], 500);
         }
     }
-
+    
     public function update(Request $request, $id)
     {
         $validated = $request->validate([
